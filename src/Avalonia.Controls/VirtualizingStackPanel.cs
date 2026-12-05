@@ -756,14 +756,31 @@ namespace Avalonia.Controls
                     out anchorU);
             }
 
+            // The last item is anchored at the end of the viewport and realization moves backwards from it.
+            var horizontal = orientation == Orientation.Horizontal;
+            var anchorAtEnd = !_hasReachedEnd && anchorIndex == items.Count - 1 &&
+                !MathUtilities.IsZero(viewportStart) &&
+                MathUtilities.GreaterThanOrClose(
+                    horizontal ? _viewport.Right : _viewport.Bottom,
+                    horizontal ? Bounds.Width : Bounds.Height);
+
             // Check if the anchor element is not within the currently realized elements.
             var disjunct = anchorIndex < _realizedElements.FirstIndex ||
                 anchorIndex > _realizedElements.LastIndex;
+
+            // Realizing backwards from the end reuses elements still in the viewport; NaN recycles them all.
+            if (disjunct && anchorAtEnd && _realizedElements.Count > 0)
+            {
+                var realizedEndU = _realizedElements.GetElementU(_realizedElements.LastIndex) +
+                    _realizedElements.SizeU[_realizedElements.Count - 1];
+                disjunct = !(realizedEndU > viewportStart);
+            }
 
             return new MeasureViewport
             {
                 anchorIndex = anchorIndex,
                 anchorU = anchorU,
+                anchorAtEnd = anchorAtEnd,
                 viewportUStart = viewportStart,
                 viewportUEnd = viewportEnd,
                 viewportIsDisjunct = disjunct,
@@ -953,10 +970,6 @@ namespace Avalonia.Controls
             var u = viewport.anchorU;
             var viewportEnd = horizontal ? _viewport.Right : _viewport.Bottom;
 
-            var anchorAtEnd = !_hasReachedEnd && index == items.Count - 1 &&
-                !MathUtilities.IsZero(viewport.viewportUStart) &&
-                MathUtilities.GreaterThanOrClose(viewportEnd, horizontal ? Bounds.Width : Bounds.Height);
-
             // Reset boundary flags
             _hasReachedStart = false;
             _hasReachedEnd = false;
@@ -978,7 +991,7 @@ namespace Avalonia.Controls
                 var sizeU = horizontal ? e.DesiredSize.Width : e.DesiredSize.Height;
                 var sizeV = horizontal ? e.DesiredSize.Height : e.DesiredSize.Width;
 
-                if (anchorAtEnd && index == viewport.anchorIndex)
+                if (viewport.anchorAtEnd && index == viewport.anchorIndex)
                 {
                     u = viewportEnd - sizeU;
                     viewport.anchorU = u;
@@ -1481,6 +1494,7 @@ namespace Avalonia.Controls
         {
             public int anchorIndex;
             public double anchorU;
+            public bool anchorAtEnd;
             public double viewportUStart;
             public double viewportUEnd;
             public double measuredV;

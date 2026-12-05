@@ -172,6 +172,93 @@ namespace Avalonia.Controls.UnitTests
                 horizontal ? target.GetRealizedElements().Last()!.Bounds.Right : target.GetRealizedElements().Last()!.Bounds.Bottom);
         }
 
+        [Theory]
+        [InlineData(0d, 1, 10d)]
+        [InlineData(0.5d, 1, 10d)]
+        [InlineData(1d, 1, 10d)]
+        [InlineData(0d, 3, 10d)]
+        [InlineData(0.5d, 5, 10d)]
+        [InlineData(0d, 1, 25d)]
+        [InlineData(0d, 3, 25d)]
+        [InlineData(0.5d, 3, 25d)]
+        public void Scrolling_To_Appended_Items_Reuses_Realized_Containers(
+            double bufferFactor,
+            int appendCount,
+            double appendedHeight)
+        {
+            using var app = App();
+            var items = new ObservableCollection<ItemWithHeight>(
+                Enumerable.Range(0, 100).Select(x => new ItemWithHeight(x)));
+            var (target, scroll, itemsControl) = CreateTarget(
+                items: items,
+                itemTemplate: CanvasWithHeightTemplate,
+                bufferFactor: bufferFactor);
+
+            scroll.ScrollToEnd();
+            Layout(target);
+
+            var prepared = 0;
+            var cleared = 0;
+            itemsControl.ContainerPrepared += (_, _) => ++prepared;
+            itemsControl.ContainerClearing += (_, _) => ++cleared;
+
+            for (var round = 0; round < 3; ++round)
+            {
+                var realizedBefore = target.GetRealizedElements().Count();
+                prepared = cleared = 0;
+
+                for (var i = 0; i < appendCount; ++i)
+                    items.Add(new ItemWithHeight(items.Count, appendedHeight));
+                Layout(target);
+
+                scroll.Offset = new Vector(0, scroll.Extent.Height - scroll.Viewport.Height);
+                Layout(target);
+
+                Assert.Equal(items.Count - 1, target.LastRealizedIndex);
+                Assert.Equal(target.ViewPort.Bottom, target.GetRealizedElements().Last()!.Bounds.Bottom);
+                Assert.Equal(appendCount, prepared);
+                Assert.Equal(realizedBefore + prepared - target.GetRealizedElements().Count(), cleared);
+            }
+        }
+
+        [Theory]
+        [InlineData(15d)]
+        [InlineData(25d)]
+        public void Scrolling_Down_To_End_In_Steps_Reuses_Realized_Containers(double step)
+        {
+            using var app = App();
+            var (target, scroll, itemsControl) = CreateTarget();
+            var prepared = 0;
+            itemsControl.ContainerPrepared += (_, _) => ++prepared;
+
+            while (scroll.Offset.Y < scroll.Extent.Height - scroll.Viewport.Height)
+            {
+                var offset = Math.Min(scroll.Offset.Y + step, scroll.Extent.Height - scroll.Viewport.Height);
+                prepared = 0;
+                scroll.Offset = new Vector(0, offset);
+                Layout(target);
+
+                Assert.True(prepared <= Math.Ceiling(step / 10) + 1, $"Scrolling to {offset} prepared {prepared}.");
+            }
+
+            Assert.Equal(99, target.LastRealizedIndex);
+        }
+
+        [Fact]
+        public void Jumping_To_End_Recycles_Containers_Before_Realizing()
+        {
+            using var app = App();
+            var (target, scroll, itemsControl) =
+                CreateTarget<ContainerCountingItemsControl, VirtualizingStackPanel>();
+
+            itemsControl.CreatedContainers = 0;
+            scroll.ScrollToEnd();
+            Layout(target);
+
+            Assert.Equal(99, target.LastRealizedIndex);
+            Assert.Equal(0, itemsControl.CreatedContainers);
+        }
+
         [Fact]
         public void Item_Of_Content_Sized_Panel_Is_Positioned_At_Start()
         {
@@ -2505,6 +2592,20 @@ namespace Avalonia.Controls.UnitTests
                 .ToList();
             Assert.Equal(Enumerable.Range(firstIndex, count), childIndexes);
         }
+        private class ContainerCountingItemsControl : ItemsControl
+        {
+            public int CreatedContainers { get; set; }
+
+            protected internal override Control CreateContainerForItemOverride(
+                object? item,
+                int index,
+                object? recycleKey)
+            {
+                ++CreatedContainers;
+                return base.CreateContainerForItemOverride(item, index, recycleKey);
+            }
+        }
+
         private static (VirtualizingStackPanel, ScrollViewer, ItemsControl) CreateTarget(
             IEnumerable<object>? items = null,
             Optional<IDataTemplate?> itemTemplate = default,
